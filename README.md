@@ -20,6 +20,7 @@ Starfield is a terminal UI for Claude Code. It finds every session in every dire
   - `n` inside a project starts a new Claude session there at once.
   - `n` on the projects screen opens a fuzzy directory picker. It lists the folders you've used Claude in, most recent first, and the git repos under your roots.
   - In the picker, type a path (`/`, `~`, `.`) to use any directory. Type a plain name like `myproj` to create `~/Developer/myproj` and start there.
+- **Mission control.** `ctrl+a` shows every active session side by side, live, four at a time: each tile has its project, title and state (running, idle, starting, external), and you type into the one you select. `ctrl+enter` makes a tile full screen. It opens from any screen but the directory picker, even from inside a session, and `ctrl+a` again takes you back there.
 - **Live preview.** `p` opens a panel with the selected session's screen, refreshed every 2 seconds, so you can see what Claude is doing without attaching. For stopped and external sessions it shows the full last prompt.
 - **Stop safely.** `x` stops a managed session after a confirmation. Stopped sessions can be resumed later.
 - **Filter, focus, look back.**
@@ -92,6 +93,7 @@ Starfield opens on your **projects**. `enter` opens a project to show its sessio
 | `tab` / `shift+tab` | next / previous card |
 | `enter` | open the project's sessions |
 | `n` | new project (opens the directory picker) |
+| `ctrl+a` | mission control: all active sessions side by side |
 | `a` | toggle all projects / only those with a running session |
 | `t` | history window for stopped sessions: 1d → 3d → 7d → 14d → 30d → 90d → all time (shown as `◷ 14d` in the header; remembered across launches) |
 | `/` | filter projects by name or path |
@@ -106,6 +108,7 @@ Starfield opens on your **projects**. `enter` opens a project to show its sessio
 | `←↑↓→` / `hjkl`, `g` / `G`, `pgup` / `pgdn`, `tab` | move, as on projects |
 | `enter` | attach to a running session, or resume a stopped one |
 | `n` | new session in this project |
+| `ctrl+a` | mission control: all active sessions, of every project, side by side |
 | `x` | stop the selected managed session (asks first) |
 | `p` | toggle the live preview panel (pane contents, or last prompt for stopped/external sessions) |
 | `a` | toggle all sessions / running only |
@@ -120,8 +123,22 @@ Starfield opens on your **projects**. `enter` opens a project to show its sessio
 | Key | Action |
 | --- | --- |
 | `C-]` | back to starfield (the session keeps running); change it with `STARFIELD_DETACH_KEY` |
+| `ctrl+a` | mission control, with this session selected; change it with `STARFIELD_GRID_KEY` |
 
-Everything else goes to Claude. tmux's prefix key is turned off, so `C-b` reaches Claude too.
+Everything else goes to Claude. `ctrl+a` no longer jumps to the start of the line in Claude's prompt; `Home` still does. tmux's prefix key is turned off, so `C-b` reaches Claude too.
+
+### Mission control
+
+| Key | Action |
+| --- | --- |
+| `shift+←↑↓→`, or click | select a tile; past the top or bottom row, scroll to more sessions |
+| `ctrl+enter` | selected session full screen; again to go back to the tiles. Change it with `STARFIELD_ZOOM_KEY` |
+| `ctrl+a` | back to where you opened it |
+| `C-]` | to the projects screen |
+
+Everything else, the mouse wheel included, goes to the session. Leaving never stops a session or detaches another terminal. A session running in another terminal gets a tile with its state and last prompt, but can't be typed into.
+
+`ctrl+enter` needs a terminal that tells it apart from `enter` and doesn't use it for something else (in Ghostty, check your `keybind` for `ctrl+enter`). If yours doesn't, set `STARFIELD_ZOOM_KEY`, for example to `F5`.
 
 ### New session picker
 
@@ -141,6 +158,8 @@ Everything else goes to Claude. tmux's prefix key is turned off, so `C-b` reache
 | `STARFIELD_ROOTS` | `~/Developer` | colon-separated directories scanned for repos (depth 2) in the picker; new directories made from a plain name go in the first one |
 | `STARFIELD_HISTORY_DAYS` | `14` | starting window for stopped sessions, in days (`0` is all time); once you pick one with `t` it is saved to `~/.config/starfield/settings.json` and used instead |
 | `STARFIELD_DETACH_KEY` | `C-]` | key that returns to starfield; a plain tmux key name such as `C-]` or `C-q` (one with a space, comma, `;`, `#`, quote, `\`, brace or `$` is ignored and `C-]` used). A changed key takes effect once the private tmux server restarts: when no starfield sessions are running, or after `tmux -L starfield kill-server` |
+| `STARFIELD_GRID_KEY` | `C-a` | key that opens and leaves mission control, in tmux syntax. It needs `C-` or `M-`, or to be a function key, and can't be `C-m`, `C-i`, `C-j` or `C-[`, which terminals send for enter, tab, newline and escape. A changed key works at once, but the old one also stays bound in sessions until the private tmux server restarts |
+| `STARFIELD_ZOOM_KEY` | `C-Enter` | key that makes a mission control tile full screen; same rules |
 | `STARFIELD_CLAUDE_CMD` | `caffeinate -is claude` on macOS, `claude` elsewhere | command that launches Claude, split on whitespace |
 | `STARFIELD_REDUCED_MOTION` | unset | `1` keeps the starfield and busy glyph still |
 
