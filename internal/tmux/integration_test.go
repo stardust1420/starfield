@@ -29,7 +29,7 @@ func TestTmuxLifecycle(t *testing.T) {
 	t.Setenv("TMUX_TMPDIR", tmp)
 	sock := fmt.Sprintf("sft%d", time.Now().UnixNano()%1e9)
 	conf := tmp + "/tmux.conf"
-	if err := os.WriteFile(conf, []byte(RenderConf("C-]")), 0o644); err != nil {
+	if err := os.WriteFile(conf, []byte(RenderConf("C-]", "")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	c := &Client{Bin: bin, Socket: sock, ConfPath: conf}
@@ -41,6 +41,9 @@ func TestTmuxLifecycle(t *testing.T) {
 
 	if ps, err := c.List(); err != nil || len(ps) != 0 {
 		t.Fatalf("pre-list: %v %v", ps, err)
+	}
+	if err := c.ApplyKeys("C-]", "C-a"); err != nil {
+		t.Errorf("ApplyKeys without a server: %v", err)
 	}
 	id := "11111111-2222-4333-8444-555555555555"
 	if err := c.NewSession("sf-test", t.TempDir(), id, []string{"sleep", "30"}, 80, 24); err != nil {
@@ -73,6 +76,16 @@ func TestTmuxLifecycle(t *testing.T) {
 	if !detachBound {
 		t.Error("C-] not bound to detach-client in root table")
 	}
+	// The conf had no grid key, as on a server started by an older version.
+	if err := c.ApplyKeys("C-]", "C-a"); err != nil {
+		t.Errorf("ApplyKeys: %v", err)
+	}
+	if keys := show("list-keys", "-T", "root"); !strings.Contains(keys, "@sf_next") {
+		t.Errorf("grid key not bound:\n%s", keys)
+	}
+	if !c.Alive("sf-test") || c.Alive("sf-tes") {
+		t.Error("Alive is wrong about sf-test or sf-tes")
+	}
 	if got := show("show-options", "-sv", "extended-keys"); got != "on" {
 		t.Errorf("extended-keys = %q, want on", got)
 	}
@@ -102,6 +115,9 @@ func TestTmuxLifecycle(t *testing.T) {
 	}
 	if err := c.Kill("sf-test"); err != nil {
 		t.Fatal(err)
+	}
+	if c.Alive("sf-test") {
+		t.Error("Alive after Kill")
 	}
 	if ps, err := c.List(); err != nil || len(ps) != 0 {
 		t.Fatalf("post-list: %v %v", ps, err)

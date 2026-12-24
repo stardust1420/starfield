@@ -23,14 +23,34 @@ func BaseConf() string {
 	return b.String()
 }
 
+// gridMarker is the session option the grid key leaves for TakeGrid.
+const gridMarker = "@sf_next"
+
+// gridBinding is what the grid key runs in an attached session: leave a
+// marker on that session and detach, so starfield knows to open the grid.
+var gridBinding = []string{"set-option", gridMarker, "grid", `\;`, "detach-client"}
+
+// statusRight shows the keys at the right of the status bar.
+func statusRight(detachKey, gridKey string) string {
+	keys := detachKey + " ⏎ home "
+	if gridKey != "" {
+		keys = gridKey + " grid · " + keys
+	}
+	return "#[fg=#565f89] " + keys
+}
+
 // RenderConf returns the private tmux config: Ghostty-friendly terminal
-// features, no prefix key, a root-table detach key, and a themed status bar.
-func RenderConf(detachKey string) string {
+// features, no prefix key, root-table keys to detach and to open the session
+// grid (unless gridKey is ""), and a themed status bar.
+func RenderConf(detachKey, gridKey string) string {
 	var b strings.Builder
 	w := func(s string) { b.WriteString(s + "\n") }
 	w("# starfield private tmux config (generated; edits are overwritten)")
 	b.WriteString(BaseConf())
 	w("bind -n " + detachKey + " detach-client")
+	if gridKey != "" {
+		w("bind -n " + gridKey + " " + strings.Join(gridBinding, " "))
+	}
 	w("# status bar")
 	w("set -g status on")
 	w("set -g status-position bottom")
@@ -38,7 +58,7 @@ func RenderConf(detachKey string) string {
 	w(`set -g status-style "bg=#1a1b26,fg=#a9b1d6"`)
 	w(`set -g status-left-length 80`)
 	w(`set -g status-left "#[fg=#d97757,bold] ✦ starfield #[fg=#565f89,nobold]│#[fg=#a9b1d6] #{b:@sf_dir} "`)
-	w(`set -g status-right "#[fg=#565f89]#{?client_prefix,, ` + detachKey + ` ⏎ home }"`)
+	w(`set -g status-right "` + statusRight(detachKey, gridKey) + `"`)
 	w(`set -g window-status-format ""`)
 	w(`set -g window-status-current-format ""`)
 	return b.String()

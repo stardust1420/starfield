@@ -92,6 +92,9 @@ func main() {
 		fmt.Fprintf(os.Stderr, "starfield: %v\n", err)
 		os.Exit(1)
 	}
+	// Only a convenience for sessions started before this version, so not a
+	// reason to refuse to start.
+	_ = tm.ApplyKeys(cfg.DetachKey, cfg.GridKey)
 	deps := src.Deps{Cfg: cfg, Tmux: tm, Disc: sessions.NewDiscoverer(cfg, tm)}
 
 	p := tea.NewProgram(src.InitHomeModel(deps, 0, 0), tea.WithAltScreen())

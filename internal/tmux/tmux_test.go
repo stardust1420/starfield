@@ -1,6 +1,7 @@
 package tmux
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -30,7 +31,7 @@ func TestParsePanes(t *testing.T) {
 }
 
 func TestRenderConfBindsDetachKey(t *testing.T) {
-	conf := RenderConf("C-]")
+	conf := RenderConf("C-]", "C-a")
 	for _, s := range []string{"bind -n C-] detach-client", "extended-keys on", "set -g prefix None", "unbind C-b", "#d97757", "C-] ⏎ home"} {
 		if !strings.Contains(conf, s) {
 			t.Errorf("conf missing %q", s)
@@ -73,7 +74,7 @@ func TestAttachCmdDropsTMUXEnv(t *testing.T) {
 	if len(cmd.Env) == 0 {
 		t.Fatal("env empty")
 	}
-	want := []string{"/bin/tmux", "-L", "starfield", "-f", "/x/tmux.conf", "attach-session", "-t", "=sf-1"}
+	want := []string{"/bin/tmux", "-L", "starfield", "-f", "/x/tmux.conf", "set-option", "-t", "=sf-1:", "status", "on", ";", "attach-session", "-t", "=sf-1"}
 	if !reflect.DeepEqual(cmd.Args, want) {
 		t.Fatalf("got %v", cmd.Args)
 	}
@@ -100,5 +101,85 @@ func TestKillAndCaptureTargetsAnchored(t *testing.T) {
 	}
 	if !reflect.DeepEqual(calls, want) {
 		t.Fatalf("got %v\nwant %v", calls, want)
+	}
+}
+
+func TestRenderConfBindsGridKey(t *testing.T) {
+	conf := RenderConf("C-]", "C-a")
+	for _, want := range []string{`bind -n C-a set-option @sf_next grid \; detach-client`, "C-a grid"} {
+		if !strings.Contains(conf, want) {
+			t.Errorf("conf missing %q", want)
+		}
+	}
+	if strings.Contains(RenderConf("C-]", ""), "@sf_next") {
+		t.Error("grid key bound though it is off")
+	}
+}
+
+// fakeRun is a client whose tmux calls are recorded (without the -L/-f
+// prefix) and answered by reply.
+func fakeRun(reply func(args []string) (string, error)) (*Client, *[]string) {
+	calls := &[]string{}
+	c := &Client{Bin: "tmux", Socket: "starfield", ConfPath: "/x/tmux.conf"}
+	c.run = func(args ...string) ([]byte, error) {
+		*calls = append(*calls, strings.Join(args[4:], " "))
+		out, err := reply(args[4:])
+		return []byte(out), err
+	}
+	return c, calls
+}
+
+func TestApplyKeys(t *testing.T) {
+	c, _ := fakeRun(func([]string) (string, error) {
+		return "no server running on /x", errors.New("exit status 1")
+	})
+	if err := c.ApplyKeys("C-]", "C-a"); err != nil {
+		t.Errorf("no server: %v", err)
+	}
+
+	c, calls := fakeRun(func([]string) (string, error) { return "", nil })
+	if err := c.ApplyKeys("C-]", ""); err != nil || len(*calls) != 0 {
+		t.Errorf("key off: %v, calls %v", err, *calls)
+	}
+	if err := c.ApplyKeys("C-]", "C-a"); err != nil {
+		t.Fatal(err)
+	}
+	if len(*calls) != 2 || (*calls)[0] != `bind-key -n C-a set-option @sf_next grid \; detach-client` ||
+		!strings.HasPrefix((*calls)[1], "set-option -g status-right ") || !strings.Contains((*calls)[1], "C-a grid") {
+		t.Errorf("calls = %q", *calls)
+	}
+}
+
+func TestTakeGrid(t *testing.T) {
+	marker := "grid\n"
+	c, calls := fakeRun(func(args []string) (string, error) { return marker, nil })
+	if !c.TakeGrid("sf-1") {
+		t.Error("marker not seen")
+	}
+	want := []string{"show-options -qv -t =sf-1: @sf_next", "set-option -u -t =sf-1: @sf_next"}
+	if !reflect.DeepEqual(*calls, want) {
+		t.Errorf("calls = %q", *calls)
+	}
+	marker, *calls = "", nil
+	if c.TakeGrid("sf-1") || len(*calls) != 1 {
+		t.Errorf("no marker: calls = %q", *calls)
+	}
+}
+
+func TestTileArgv(t *testing.T) {
+	c := &Client{Bin: "/bin/tmux", Socket: "starfield", ConfPath: "/x/tmux.conf"}
+	want := []string{"env", "-u", "TMUX", "/bin/tmux", "-L", "starfield", "-f", "/x/tmux.conf", "attach-session", "-t", "=sf-1"}
+	if got := c.TileArgv("sf-1"); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v", got)
+	}
+}
+
+func TestSetStatusBar(t *testing.T) {
+	c, calls := fakeRun(func([]string) (string, error) { return "", nil })
+	_ = c.SetStatusBar("sf-1", false)
+	_ = c.SetStatusBar("sf-1", true)
+	want := []string{"set-option -t =sf-1: status off", "set-option -t =sf-1: status on"}
+	if !reflect.DeepEqual(*calls, want) {
+		t.Errorf("calls = %q", *calls)
 	}
 }

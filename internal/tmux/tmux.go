@@ -47,7 +47,7 @@ func New(cfg config.Config) (*Client, error) {
 		return nil, err
 	}
 	conf := filepath.Join(cfg.StateDir, "tmux.conf")
-	if err := os.WriteFile(conf, []byte(RenderConf(cfg.DetachKey)), 0o644); err != nil {
+	if err := os.WriteFile(conf, []byte(RenderConf(cfg.DetachKey, cfg.GridKey)), 0o644); err != nil {
 		return nil, err
 	}
 	return &Client{Bin: bin, Socket: socketName, ConfPath: conf}, nil
@@ -159,9 +159,13 @@ func (c *Client) NewSession(name, dir, claudeID string, argv []string, width, he
 }
 
 // AttachCmd returns the command that attaches to the session. TMUX is removed
-// from the environment so it works when starfield itself runs inside tmux.
+// from the environment so it works when starfield itself runs inside tmux. The
+// status bar is turned on first: the grid hides it, and a starfield that died
+// with the grid open would have left it hidden.
 func (c *Client) AttachCmd(name string) *exec.Cmd {
-	cmd := exec.Command(c.Bin, append(c.base(), "attach-session", "-t", sessionTarget(name))...)
+	cmd := exec.Command(c.Bin, append(c.base(),
+		"set-option", "-t", paneTarget(name), "status", "on", ";",
+		"attach-session", "-t", sessionTarget(name))...)
 	env := make([]string, 0, len(os.Environ()))
 	for _, e := range os.Environ() {
 		if !strings.HasPrefix(e, "TMUX=") {
@@ -170,6 +174,72 @@ func (c *Client) AttachCmd(name string) *exec.Cmd {
 	}
 	cmd.Env = env
 	return cmd
+}
+
+// Run runs one tmux command and returns its trimmed output. An error carries
+// what tmux printed.
+func (c *Client) Run(args ...string) (string, error) {
+	out, err := c.do(args...)
+	text := strings.TrimSpace(string(out))
+	if err != nil {
+		return "", fmt.Errorf("%s: %w: %s", args[0], err, text)
+	}
+	return text, nil
+}
+
+// ApplyKeys binds the grid key on a server that is already running, which
+// read its config when it started, maybe under an older starfield. With no
+// server there is nothing to do.
+func (c *Client) ApplyKeys(detachKey, gridKey string) error {
+	if gridKey == "" {
+		return nil
+	}
+	for _, args := range [][]string{
+		append([]string{"bind-key", "-n", gridKey}, gridBinding...),
+		{"set-option", "-g", "status-right", statusRight(detachKey, gridKey)},
+	} {
+		if out, err := c.do(args...); err != nil {
+			if noServer(out, err) {
+				return nil
+			}
+			return fmt.Errorf("%s: %w: %s", args[0], err, strings.TrimSpace(string(out)))
+		}
+	}
+	return nil
+}
+
+// TakeGrid reports whether the session was left with the grid key, and
+// clears the marker.
+func (c *Client) TakeGrid(name string) bool {
+	out, err := c.Run("show-options", "-qv", "-t", paneTarget(name), gridMarker)
+	if err != nil || out == "" {
+		return false
+	}
+	_, _ = c.Run("set-option", "-u", "-t", paneTarget(name), gridMarker)
+	return true
+}
+
+// Alive reports whether the session exists.
+func (c *Client) Alive(name string) bool {
+	_, err := c.do("has-session", "-t", sessionTarget(name))
+	return err == nil
+}
+
+// SetStatusBar shows or hides the session's status bar.
+func (c *Client) SetStatusBar(name string, on bool) error {
+	value := "off"
+	if on {
+		value = "on"
+	}
+	_, err := c.Run("set-option", "-t", paneTarget(name), "status", value)
+	return err
+}
+
+// TileArgv is the command that attaches to the session from inside a pane
+// of the grid's own tmux server.
+func (c *Client) TileArgv(name string) []string {
+	argv := append([]string{"env", "-u", "TMUX", c.Bin}, c.base()...)
+	return append(argv, "attach-session", "-t", sessionTarget(name))
 }
 
 // Kill ends the session.
