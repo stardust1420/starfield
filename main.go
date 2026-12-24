@@ -43,6 +43,9 @@ Environment:
   STARFIELD_HISTORY_DAYS=14     Starting window for stopped sessions, in days
                                 (t in the app changes it and remembers it)
   STARFIELD_DETACH_KEY=C-]      Key (tmux syntax) that returns to the home screen
+  STARFIELD_GRID_KEY=C-a        Key that shows every active session side by side,
+                                and goes back
+  STARFIELD_ZOOM_KEY=C-Enter    Key that makes the selected tile full screen
   STARFIELD_CLAUDE_CMD="caffeinate -is claude"
                                 Command that launches Claude (split on spaces;
                                 default "claude" outside macOS)

@@ -107,3 +107,27 @@ func TestDetachKeyIsValidated(t *testing.T) {
 		}
 	}
 }
+
+func TestGridKeys(t *testing.T) {
+	for _, tc := range []struct{ detach, grid, zoom, wantGrid, wantZoom string }{
+		{"", "", "", "C-a", "C-Enter"},
+		{"", "M-m", "F5", "M-m", "F5"},
+		{"", "C-m", "C-i", "C-a", "C-Enter"}, // Enter and Tab
+		{"", "C-[", "C-j", "C-a", "C-Enter"}, // Escape and newline
+		{"", "a", "Enter", "C-a", "C-Enter"}, // would swallow typing
+		{"", "S-a", "S-b", "C-a", "C-Enter"}, // still typing
+		{"", "C-]", "C-]", "C-a", "C-Enter"}, // the detach key
+		{"", "C-g", "C-g", "C-g", "C-Enter"}, // grid wins over zoom
+		{"C-a", "", "", "", "C-Enter"},       // detach took the default
+		{"", "C-Enter", "", "C-Enter", ""},   // grid took zoom's default
+	} {
+		c := Load(env(map[string]string{
+			"STARFIELD_DETACH_KEY": tc.detach,
+			"STARFIELD_GRID_KEY":   tc.grid,
+			"STARFIELD_ZOOM_KEY":   tc.zoom,
+		}), "/home/u")
+		if c.GridKey != tc.wantGrid || c.ZoomKey != tc.wantZoom {
+			t.Errorf("%+v: got grid %q zoom %q", tc, c.GridKey, c.ZoomKey)
+		}
+	}
+}
