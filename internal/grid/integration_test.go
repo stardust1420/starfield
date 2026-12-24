@@ -153,11 +153,18 @@ func TestGridLifecycle(t *testing.T) {
 	}
 	eventually(t, "the ended session's tile goes", shows("abde"))
 
+	socket, err := g.run("display-message", "-p", "#{socket_path}")
+	if err != nil {
+		t.Fatal(err)
+	}
 	press("C-a")
 	eventually(t, "the grid key exits 0", func() bool { return strings.Contains(screen(), "EXIT-0") })
 	g.Close()
 	if _, err := os.Stat(g.client.ConfPath); !os.IsNotExist(err) {
 		t.Errorf("conf left behind: %v", err)
+	}
+	if _, err := os.Stat(socket); !os.IsNotExist(err) {
+		t.Errorf("socket left behind: %v", err)
 	}
 	if _, err := g.run("list-sessions"); err == nil {
 		t.Error("grid server still running")

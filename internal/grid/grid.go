@@ -57,6 +57,7 @@ type Grid struct {
 	slots  []string          // Key of the session each pane shows
 	labels map[string]string // label last set, by pane id
 	hidden map[string]bool   // sessions whose status bar is off
+	socket string            // the server's socket file, which tmux leaves behind
 	scroll int               // @sf_scroll when last read
 	rows   int               // header rows last set
 
@@ -118,6 +119,7 @@ func (g *Grid) start() error {
 		return err
 	}
 	g.slots = []string{Key(first)}
+	g.socket, _ = g.run("display-message", "-p", "#{socket_path}")
 	g.setRows(Header(g.o.Width, g.o.Height), false)
 	panes, err := g.panes()
 	if err != nil {
@@ -148,6 +150,9 @@ func (g *Grid) Close() {
 		g.wg.Wait()
 		for name := range g.hidden {
 			_ = g.o.Sessions.SetStatusBar(name, true)
+		}
+		if g.socket != "" {
+			_ = os.Remove(g.socket)
 		}
 		if g.client != nil {
 			_ = os.Remove(g.client.ConfPath)
