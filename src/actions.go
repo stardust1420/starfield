@@ -23,13 +23,16 @@ type sessionOps interface {
 	NewSession(name, dir, id string, argv []string, w, h int) error
 	Kill(name string) error
 	Capture(name string, lines int) (string, error)
+	TakeGrid(name string) bool
+	Alive(name string) bool
 }
 
 // attachDoneMsg is sent when the attached tmux client returns (detached, or
-// the session ended).
+// the session ended). grid is set when it was left with the grid key.
 type attachDoneMsg struct {
 	name string
 	err  error
+	grid bool
 }
 
 // startedMsg means the tmux session name now exists and can be attached.
@@ -51,7 +54,7 @@ type startFailedMsg struct {
 // attachCmd hands the terminal to tmux until the user detaches.
 func attachCmd(ops sessionOps, name string) tea.Cmd {
 	return tea.ExecProcess(ops.AttachCmd(name), func(err error) tea.Msg {
-		return attachDoneMsg{name: name, err: err}
+		return attachDoneMsg{name: name, err: err, grid: err == nil && ops.TakeGrid(name)}
 	})
 }
 

@@ -99,6 +99,8 @@ type homeModel struct {
 	historyDays int        // window for stopped sessions (t cycles it); 0 is all time
 	stars       *starfield // the empty-state sky; nil until the size is known
 
+	gridBusy bool // the session grid is opening, shown or closing
+
 	previewOpen    bool   // the p panel is shown
 	previewName    string // tmux name the preview content was captured from
 	previewContent string
@@ -110,7 +112,6 @@ func InitHomeModel(d Deps, width, height int) homeModel {
 	m := homeModel{
 		deps:   d,
 		help:   newHelp(),
-		keys:   projectKeys,
 		width:  width,
 		height: height,
 		home:   home,
@@ -124,6 +125,7 @@ func InitHomeModel(d Deps, width, height int) homeModel {
 	if d.Tmux != nil {
 		m.ops = d.Tmux
 	}
+	m.keys = m.viewKeys(false)
 	m.layout()
 	return m
 }
@@ -219,7 +221,7 @@ func (m homeModel) openProject(dir string) homeModel {
 	m.projKey = "project:" + dir
 	m.project = projectKey(dir)
 	m.filter = newFilterBar()
-	m.keys = sessionKeys
+	m.keys = m.viewKeys(true)
 	m.grid.cursor, m.grid.offset = 0, 0
 	m.rebuild()
 	return m
@@ -229,7 +231,7 @@ func (m homeModel) openProject(dir string) homeModel {
 func (m homeModel) closeProject() homeModel {
 	m.project = ""
 	m.filter = m.projFilter
-	m.keys = projectKeys
+	m.keys = m.viewKeys(false)
 	m.confirm = nil
 	m.previewOpen = false
 	m.previewName, m.previewContent, m.previewErr = "", "", ""
@@ -365,7 +367,19 @@ func (m homeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		delete(m.starting, msg.guard)
 		return m, m.setStatus(statusError, msg.err.Error())
 
+	case gridReadyMsg:
+		return m.gridReady(msg)
+
+	case gridExitMsg:
+		return m, closeGridCmd(m.ops, msg)
+
+	case gridDoneMsg:
+		return m.gridDone(msg)
+
 	case attachDoneMsg:
+		if msg.grid {
+			return m.openGridFrom(msg.name)
+		}
 		var cmd tea.Cmd
 		var ee *exec.ExitError
 		switch {
@@ -405,6 +419,15 @@ func (m homeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m homeModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.gridBusy {
+		if msg.String() == "ctrl+c" {
+			return m, tea.Quit
+		}
+		return m, nil
+	}
+	if m.confirm == nil && key.Matches(msg, m.keys.Grid) {
+		return m.openGridFrom("")
+	}
 	if m.filter.editing {
 		if m.filter.handle(msg) {
 			m.rebuild()

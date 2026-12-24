@@ -109,6 +109,7 @@ type homeKeyMap struct {
 	Preview     key.Binding
 	RunningOnly key.Binding
 	History     key.Binding
+	Grid        key.Binding // set by viewKeys, since its key is configurable
 }
 
 func newHomeKeys(inProject bool) homeKeyMap {
@@ -141,22 +142,22 @@ func (k homeKeyMap) ShortHelp() []key.Binding {
 	// The primary actions only; the rest are in the full help, so a status
 	// message has room beside the keys.
 	if k.inProject {
-		return []key.Binding{k.Enter, k.New, k.Back, filterKey, k.HelpShort, quitKey}
+		return []key.Binding{k.Enter, k.New, k.Grid, k.Back, k.HelpShort, quitKey}
 	}
-	return []key.Binding{k.Enter, k.New, k.RunningOnly, filterKey, k.HelpShort, quitKey}
+	return []key.Binding{k.Enter, k.New, k.Grid, filterKey, k.HelpShort, quitKey}
 }
 
 func (k homeKeyMap) FullHelp() [][]key.Binding {
 	if k.inProject {
 		return [][]key.Binding{
 			{k.Up, k.Down},
-			{k.Enter, k.New, k.Stop, k.Preview, k.RunningOnly, k.History},
+			{k.Enter, k.New, k.Stop, k.Preview, k.RunningOnly, k.History, k.Grid},
 			{filterKey, k.Back, k.Help, quitKey},
 		}
 	}
 	return [][]key.Binding{
 		{k.Up, k.Down},
-		{k.Enter, k.New, k.RunningOnly, k.History},
+		{k.Enter, k.New, k.RunningOnly, k.History, k.Grid},
 		{filterKey, k.Help, quitKey},
 	}
 }

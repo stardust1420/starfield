@@ -15,12 +15,14 @@ import (
 )
 
 type fakeOps struct {
-	names  []string
-	dirs   []string
-	ids    []string
-	argvs  [][]string
-	killed []string
-	newErr error
+	names    []string
+	dirs     []string
+	ids      []string
+	argvs    [][]string
+	killed   []string
+	attached []string
+	alive    bool // what Alive answers
+	newErr   error
 	// newErrs, when set, is the error NewSession returns for a given name
 	// (nil for names it doesn't list), instead of newErr.
 	newErrs map[string]error
@@ -30,7 +32,12 @@ type fakeOps struct {
 	captureLines int
 }
 
-func (f *fakeOps) AttachCmd(name string) *exec.Cmd { return exec.Command("true") }
+func (f *fakeOps) AttachCmd(name string) *exec.Cmd {
+	f.attached = append(f.attached, name)
+	return exec.Command("true")
+}
+func (f *fakeOps) TakeGrid(name string) bool { return false }
+func (f *fakeOps) Alive(name string) bool    { return f.alive }
 func (f *fakeOps) NewSession(name, dir, id string, argv []string, w, h int) error {
 	f.names = append(f.names, name)
 	f.dirs = append(f.dirs, dir)
