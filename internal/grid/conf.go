@@ -84,8 +84,8 @@ func activity(status string) string {
 }
 
 // labelInset is the part of a tile's header that isn't its label: the edge
-// tmux draws first, the active marker and the last cell.
-const labelInset = 6
+// tmux draws first, the active marker, and the end of the bar.
+const labelInset = 8
 
 // Label is a tile's header text, in tmux format syntax, for a tile of this
 // width: "project │ title", and the state as a badge at the right. The
@@ -139,7 +139,10 @@ func RenderConf(gridKey, zoomKey, detachKey string) string {
 	bar := func(marker, colour, on string) string {
 		return "#[fg=" + colour + "]#[bg=" + on + "]#[fill=" + on + "]" + marker
 	}
-	w(`set -g pane-border-format "#{?pane_active,%s,%s}#{@sf_label}"`, bar(" ▸ ", ink, coral), bar("   ", bright, slate))
+	// The bar ends in two blank cells: tmux 3.6 cuts that much off the end
+	// of a header at the screen's right edge when the tile has a scrollbar.
+	w(`set -g pane-border-format "#{?pane_active,%s,%s}#{@sf_label}#{?pane_active,%s,%s}"`,
+		bar(" ▸ ", ink, coral), bar("   ", bright, slate), bar("  ", ink, coral), bar("  ", bright, slate))
 	w(`set -g pane-border-lines heavy`)
 	w(`set -g pane-border-style "fg=%s"`, border)
 	w(`set -g pane-active-border-style "fg=%s"`, coral)
