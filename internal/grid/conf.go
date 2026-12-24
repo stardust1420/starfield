@@ -18,7 +18,6 @@ const (
 	steel  = "#7aa2f7"
 	dim    = "#565f89"
 	text   = "#a9b1d6"
-	border = "#3b4261"
 	amber  = "#e0af68"
 	ink    = "#1a1b26" // the dark of the header, and text on coral
 	slate  = "#2f3549" // the header bar of a tile that isn't active
@@ -85,7 +84,7 @@ func activity(status string) string {
 
 // labelInset is the part of a tile's header that isn't its label: the edge
 // tmux draws first, the active marker, and the end of the bar.
-const labelInset = 8
+const labelInset = 10
 
 // Label is a tile's header text, in tmux format syntax, for a tile of this
 // width: "project │ title", and the state as a badge at the right. The
@@ -139,12 +138,12 @@ func RenderConf(gridKey, zoomKey, detachKey string) string {
 	bar := func(marker, colour, on string) string {
 		return "#[fg=" + colour + "]#[bg=" + on + "]#[fill=" + on + "]" + marker
 	}
-	// The bar ends in two blank cells: tmux 3.6 cuts that much off the end
-	// of a header at the screen's right edge when the tile has a scrollbar.
-	w(`set -g pane-border-format "#{?pane_active,%s,%s}#{@sf_label}#{?pane_active,%s,%s}"`,
+	// The bar ends in blank cells: with a scrollbar, tmux 3.6 cuts up to
+	// four off the end of a header at the screen's right edge.
+	w(`set -g pane-border-format "#{?pane_active,%s,%s}#{@sf_label}#{?pane_active,%s,%s}#{?#{==:#{@sf_boxes},1},,  }"`,
 		bar(" ▸ ", ink, coral), bar("   ", bright, slate), bar("  ", ink, coral), bar("  ", bright, slate))
 	w(`set -g pane-border-lines heavy`)
-	w(`set -g pane-border-style "fg=%s"`, border)
+	w(`set -g pane-border-style "fg=%s"`, dim)
 	w(`set -g pane-active-border-style "fg=%s"`, coral)
 	w("# plain text is faded in the other tiles")
 	w(`set -g window-style "fg=%s"`, faded)
@@ -158,7 +157,10 @@ func RenderConf(gridKey, zoomKey, detachKey string) string {
 	w(`set -gq pane-scrollbars-style "bg=default,fg=default,width=1,pad=1"`)
 	w("# a tile whose session ended stays until the next sync")
 	w(`set -g remain-on-exit on`)
-	w(`set-hook -g pane-died "wait-for -S sf-grid"`)
+	for _, event := range []string{"pane-died", "client-attached", "client-resized"} {
+		w(`set-hook -g %s "wait-for -S sf-grid"`, event)
+	}
+	w(`set -g @sf_boxes 0`)
 	w(`set -g @sf_scroll 0`)
 	w(`set -g @sf_rows 1`)
 
@@ -179,6 +181,17 @@ func RenderConf(gridKey, zoomKey, detachKey string) string {
 			"#[align=right]" + fg(text, strings.Join(keys, " · ")+" ")
 	}
 	info := fmt.Sprintf("#{?#{e|<:#{client_width},%d},%s,%s}", infoWidth, row("", short), row("mission control  ", keys))
+	// A box loses its border, and so its header, in full screen; the info row
+	// stands in for it.
+	var leave []string
+	if zoomKey != "" {
+		leave = append(leave, zoomKey+" tiles")
+	}
+	if gridKey != "" {
+		leave = append(leave, gridKey+" back")
+	}
+	zoomed := bar(" ▸ ", ink, coral) + "#{@sf_label}#[align=centre]" + fg(text, strings.Join(leave, " · "))
+	info = fmt.Sprintf("#{?#{&&:#{window_zoomed_flag},#{==:#{@sf_boxes},1}},%s,%s}", zoomed, info)
 	art := func(i int) string {
 		return "#[align=centre]" + fg(artShades[i], artStarfield[i]+"   "+artMission[i])
 	}
@@ -200,18 +213,22 @@ func RenderConf(gridKey, zoomKey, detachKey string) string {
 	}
 	bind(detachKey, `detach-client -E "exit %d"`, ExitHome)
 	if zoomKey != "" {
-		bind(zoomKey, `{ resize-pane -Z ; if -F "#{window_zoomed_flag}" { set -g status on } { set -gF status "#{?#{==:#{@sf_rows},1},on,#{@sf_rows}}" } }`)
+		bind(zoomKey, `{ resize-pane -Z ; if -F "#{window_zoomed_flag}" { set -g status on } { set -gF status "#{?#{==:#{@sf_rows},1},on,#{@sf_rows}}" } ; wait-for -S sf-grid }`)
 	}
-	move := func(key, edge, atEdge, dir string) {
-		bind(key, `{ if -F "#{window_zoomed_flag}" { send-keys %s } { if -F "#{%s}" { %s } { select-pane %s } } }`, key, edge, atEdge, dir)
+	// @sf_left and so on hold the pane next to this one, "" at the edge;
+	// place sets them. tmux's own directions don't know boxes, and wrap round.
+	move := func(key, next, atEdge string) {
+		bind(key, `{ if -F "#{window_zoomed_flag}" { send-keys %s } { if -F "#{%s}" { run-shell -C "select-pane -t '#{%s}'" } { %s } } }`, key, next, next, atEdge)
 	}
 	scroll := func(op string) string {
 		return `set -gF @sf_scroll "#{e|` + op + `:#{@sf_scroll},1}" ; wait-for -S sf-grid`
 	}
-	move("S-Up", "pane_at_top", scroll("-"), "-U")
-	move("S-Down", "pane_at_bottom", scroll("+"), "-D")
-	// At the sides select-pane would wrap round; stay put instead.
-	move("S-Left", "pane_at_left", "select-pane", "-L")
-	move("S-Right", "pane_at_right", "select-pane", "-R")
+	move("S-Up", "@sf_up", scroll("-"))
+	move("S-Down", "@sf_down", scroll("+"))
+	move("S-Left", "@sf_left", "refresh-client")
+	move("S-Right", "@sf_right", "refresh-client")
+	w("# a click between boxes does nothing, and tiles can't be dragged about")
+	w(`bind -n MouseDown1Pane if -F -t = "#{||:#{pane_floating_flag},#{!=:#{@sf_boxes},1}}" { select-pane -t = ; send-keys -M }`)
+	w(`unbind -n MouseDrag1Border`)
 	return b.String()
 }

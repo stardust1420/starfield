@@ -14,15 +14,15 @@ import (
 	"github.com/stardust1420/starfield/internal/tmux"
 )
 
-// eventually waits for ok, for up to 5 s.
-func eventually(t *testing.T, what string, ok func() bool) {
+// eventually waits for ok, for up to 5 s, and shows the screen if it never is.
+func eventually(t *testing.T, screen func() string, what string, ok func() bool) {
 	t.Helper()
 	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 		if ok() {
 			return
 		}
 	}
-	t.Fatalf("never happened: %s", what)
+	t.Fatalf("never happened: %s. The screen:\n%s", what, screen())
 }
 
 // TestGridLifecycle runs a real grid over real sessions. A third tmux server
@@ -115,7 +115,7 @@ func TestGridLifecycle(t *testing.T) {
 	text := func(name string) string { s, _ := ses.Capture(name, 20); return s }
 
 	g := open()
-	eventually(t, "four tiles under the art", func() bool {
+	eventually(t, screen, "four tiles under the art", func() bool {
 		return shows("abcd")() && strings.Contains(screen(), artStarfield[0]) && strings.Contains(screen(), "1–4 of 5")
 	})
 	if msgs, _ := g.run("show-messages"); regexp.MustCompile(`\.conf:\d+:`).MatchString(msgs) {
@@ -126,14 +126,21 @@ func TestGridLifecycle(t *testing.T) {
 		t.Errorf("headers don't mark one active tile and four states:\n%s", s)
 	}
 
+	if s := screen(); g.boxes && (strings.Count(s, "┏") != 4 || strings.Count(s, "┓") != 4 || strings.Count(s, "┗") != 4 || strings.Count(s, "┛") != 4) {
+		t.Errorf("not four closed boxes:\n%s", s)
+	}
 	if v, _ := g.run("display-message", "-p", "#{pane-scrollbars}"); v == "on" { // tmux 3.6
-		if left, _ := g.run("display-message", "-p", "-t", target+".0", "#{pane_left}"); left != "2" {
-			t.Errorf("tile starts at column %s; want a gap of 2", left)
+		want := "2"
+		if g.boxes {
+			want = "3" // after the border
+		}
+		if left, _ := g.run("display-message", "-p", "-t", target, "#{pane_left}"); left != want {
+			t.Errorf("tile starts at column %s; want %s, for a gap of 2", left, want)
 		}
 	}
 
 	press("hello", "Enter")
-	eventually(t, "typing reaches the selected session", func() bool { return strings.Contains(text("sf-a"), "hello") })
+	eventually(t, screen, "typing reaches the selected session", func() bool { return strings.Contains(text("sf-a"), "hello") })
 	for _, other := range []string{"sf-b", "sf-c", "sf-d"} {
 		if strings.Contains(text(other), "hello") {
 			t.Errorf("typing also reached %s", other)
@@ -145,36 +152,47 @@ func TestGridLifecycle(t *testing.T) {
 	press("S-Left") // already leftmost: must not wrap round
 	press("S-Right")
 	press("to-b", "Enter") // not "right": send-keys would press that key
-	eventually(t, "shift+right selects the next tile", func() bool { return strings.Contains(text("sf-b"), "to-b") })
+	eventually(t, screen, "shift+right selects the next tile", func() bool { return strings.Contains(text("sf-b"), "to-b") })
+
+	click := func(x, y int) { press("-l", fmt.Sprintf("\x1b[<0;%d;%dM\x1b[<0;%d;%dm", x, y, x, y)) }
+	click(20, 10)
+	eventually(t, screen, "a click selects a tile", func() bool { return strings.Contains(screen(), "▸ api │ title-a") })
+	click(110, 10)
+	eventually(t, screen, "a click selects another", func() bool { return strings.Contains(screen(), "▸ api │ title-b") })
+	click(70, 10) // between the two
+	if !strings.Contains(screen(), "▸ api │ title-b") {
+		t.Errorf("a click between tiles took the selection away:\n%s", screen())
+	}
 
 	press("S-Down") // bottom row
 	press("S-Down") // scrolls
-	eventually(t, "scrolled to c d e", shows("cde"))
+	eventually(t, screen, "scrolled to c d e", shows("cde"))
 	press("S-Up")
 	press("S-Up")
-	eventually(t, "scrolled back", shows("abcd"))
+	eventually(t, screen, "scrolled back", shows("abcd"))
 
 	zoomed := func() string { s, _ := g.run("display-message", "-p", "-t", target, "#{window_zoomed_flag}"); return s }
 	press("C-Enter")
-	eventually(t, "full screen, without the art", func() bool {
-		return zoomed() == "1" && !strings.Contains(screen(), artStarfield[0])
+	eventually(t, screen, "full screen, without the art", func() bool {
+		s := screen()
+		return zoomed() == "1" && !strings.Contains(s, artStarfield[0]) && strings.Contains(s, "api │ title-a") && strings.Contains(s, "○ IDLE")
 	})
 	press("C-Enter")
-	eventually(t, "back to four tiles", func() bool {
+	eventually(t, screen, "back to four tiles", func() bool {
 		return zoomed() == "0" && shows("abcd")() && strings.Contains(screen(), artStarfield[0])
 	})
 
 	if err := ses.Kill("sf-c"); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "the ended session's tile goes", shows("abde"))
+	eventually(t, screen, "the ended session's tile goes", shows("abde"))
 
 	socket, err := g.run("display-message", "-p", "#{socket_path}")
 	if err != nil {
 		t.Fatal(err)
 	}
 	press("C-a")
-	eventually(t, "the grid key exits 0", func() bool { return strings.Contains(screen(), "EXIT-0") })
+	eventually(t, screen, "the grid key exits 0", func() bool { return strings.Contains(screen(), "EXIT-0") })
 	g.Close()
 	if _, err := os.Stat(g.client.ConfPath); !os.IsNotExist(err) {
 		t.Errorf("conf left behind: %v", err)
@@ -195,9 +213,9 @@ func TestGridLifecycle(t *testing.T) {
 	_, _ = term.Run("kill-server")
 	time.Sleep(200 * time.Millisecond)
 	g = open()
-	eventually(t, "reopened", shows("abde"))
+	eventually(t, screen, "reopened", shows("abde"))
 	press("C-]")
-	eventually(t, "the detach key exits 10", func() bool { return strings.Contains(screen(), fmt.Sprintf("EXIT-%d", ExitHome)) })
+	eventually(t, screen, "the detach key exits 10", func() bool { return strings.Contains(screen(), fmt.Sprintf("EXIT-%d", ExitHome)) })
 	g.Close()
 
 	// The grid key also works in a session that is scrolled back.
@@ -207,12 +225,12 @@ func TestGridLifecycle(t *testing.T) {
 		"sh", "-c", strings.Join(ses.TileArgv("sf-a"), " ")+"; echo EXIT-$?; exec cat"); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "attached", func() bool { return strings.Contains(screen(), "hello") })
+	eventually(t, screen, "attached", func() bool { return strings.Contains(screen(), "hello") })
 	if _, err := ses.Run("copy-mode", "-t", "=sf-a:"); err != nil {
 		t.Fatal(err)
 	}
 	press("C-a")
-	eventually(t, "the grid key leaves a scrolled-back session", func() bool { return strings.Contains(screen(), "EXIT-0") })
+	eventually(t, screen, "the grid key leaves a scrolled-back session", func() bool { return strings.Contains(screen(), "EXIT-0") })
 	if !ses.TakeGrid("sf-a") {
 		t.Error("no marker from a scrolled-back session")
 	}
@@ -220,17 +238,17 @@ func TestGridLifecycle(t *testing.T) {
 	_, _ = term.Run("kill-server")
 	time.Sleep(200 * time.Millisecond)
 	g = open()
-	eventually(t, "reopened again", shows("abde"))
+	eventually(t, screen, "reopened again", shows("abde"))
 	if _, err := term.Run("resize-window", "-t", "=t:", "-x", "80", "-y", "24"); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "the whole info row fits 80 columns", func() bool {
+	eventually(t, screen, "the whole info row fits 80 columns", func() bool {
 		row := strings.Split(screen(), "\n")[0]
 		return strings.Contains(row, "1–4 of 4") && strings.Contains(row, "shift+arrows") && strings.Contains(row, "C-] projects")
 	})
 	for _, r := range "abde" {
 		_ = ses.Kill("sf-" + string(r))
 	}
-	eventually(t, "the grid closes with its last session", func() bool { return strings.Contains(screen(), "EXIT-") })
+	eventually(t, screen, "the grid closes with its last session", func() bool { return strings.Contains(screen(), "EXIT-") })
 	g.Close()
 }

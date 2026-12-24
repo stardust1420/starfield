@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -21,11 +22,15 @@ type fakeServer struct {
 	next   int
 	killed bool
 	calls  []string
+	boxes  bool // floating panes can be moved (tmux 3.8)
+	w, h   int  // window size
 }
 
 type fakePane struct {
 	id, shows, label string
-	dead             bool
+	dead, base       bool // base is the backdrop behind the boxes
+	x, y, w, h       int  // a box, borders included
+	next             map[string]string
 }
 
 func (f *fakeServer) find(args []string) (int, *fakePane) {
@@ -39,24 +44,48 @@ func (f *fakeServer) find(args []string) (int, *fakePane) {
 }
 
 func (f *fakeServer) add(argv string) {
-	f.panes = append(f.panes, &fakePane{id: fmt.Sprintf("%%%d", f.next), shows: argv})
+	f.panes = append(f.panes, &fakePane{id: fmt.Sprintf("%%%d", f.next), shows: argv, next: map[string]string{}})
 	f.next++
 }
 
 func (f *fakeServer) run(args ...string) (string, error) {
 	last := args[len(args)-1]
 	switch args[0] {
+	case "list-commands":
+		if f.boxes {
+			return "move-pane (movep) [-bdfhMv] [-X x-position] [-Y y-position]", nil
+		}
+		return "move-pane (movep) [-bdfhv]", nil
 	case "list-panes":
 		var out []string
 		for i, p := range f.panes {
 			b := map[bool]int{true: 1}
-			out = append(out, fmt.Sprintf("%s %d %d %d %d %d", p.id, b[i == f.active], b[p.dead], b[f.zoomed], f.scroll, 120/min(len(f.panes), 2)))
+			out = append(out, fmt.Sprintf("%s %d %d %d %d %d %d %d", p.id, b[i == f.active], b[p.dead], b[f.zoomed], f.scroll,
+				120/min(len(f.panes), 2), f.w, f.h))
 		}
 		return strings.Join(out, "\n"), nil
+	case "display-message":
+		return f.panes[0].id, nil
 	case "list-clients":
 		return "120 40", nil
-	case "new-session", "split-window":
+	case "new-session":
 		f.add(last)
+		f.panes[0].base = f.boxes
+	case "split-window":
+		f.add(last)
+	case "new-pane":
+		f.add(last)
+		f.box(f.panes[len(f.panes)-1], args)
+	case "resize-pane":
+		if args[1] == "-Z" {
+			f.zoomed = !f.zoomed
+			break
+		}
+		_, p := f.find(args)
+		f.box(p, args)
+	case "move-pane":
+		_, p := f.find(args)
+		f.box(p, args)
 	case "respawn-pane":
 		_, p := f.find(args)
 		p.shows, p.dead = last, false
@@ -65,14 +94,16 @@ func (f *fakeServer) run(args ...string) (string, error) {
 		f.panes = slices.Delete(f.panes, i, i+1)
 	case "select-pane":
 		f.active, _ = f.find(args)
-	case "resize-pane":
-		f.zoomed = !f.zoomed
 	case "kill-server":
 		f.killed = true
 	case "set-option":
-		if args[len(args)-2] == "@sf_label" {
+		switch opt := args[len(args)-2]; opt {
+		case "@sf_label":
 			_, p := f.find(args)
 			p.label = last
+		case "@sf_left", "@sf_right", "@sf_up", "@sf_down":
+			_, p := f.find(args)
+			p.next[opt] = last
 		}
 		return "", nil // not a tile change
 	}
@@ -80,10 +111,33 @@ func (f *fakeServer) run(args ...string) (string, error) {
 	return "", nil
 }
 
+// box applies a command's -x -y -X -Y to a pane.
+func (f *fakeServer) box(p *fakePane, args []string) {
+	for flag, v := range map[string]*int{"-x": &p.w, "-y": &p.h, "-X": &p.x, "-Y": &p.y} {
+		if i := slices.Index(args, flag); i >= 0 {
+			*v, _ = strconv.Atoi(args[i+1])
+		}
+	}
+}
+
+// boxesAt is the boxes as "x,y wxh".
+func (f *fakeServer) boxesAt() []string {
+	var out []string
+	for _, p := range f.panes {
+		if !p.base {
+			out = append(out, fmt.Sprintf("%d,%d %dx%d", p.x, p.y, p.w, p.h))
+		}
+	}
+	return out
+}
+
 // shows is the session letters on screen, in pane order.
 func (f *fakeServer) shows() string {
 	var out string
 	for _, p := range f.panes {
+		if p.base {
+			continue
+		}
 		out += strings.TrimPrefix(p.shows, "attach sf-")
 	}
 	return out
@@ -112,7 +166,19 @@ type world struct {
 
 func start(t *testing.T, letters, sel string) *world {
 	t.Helper()
-	w := &world{srv: &fakeServer{}, ses: &fakeSessions{bar: map[string]bool{}}, found: running(letters)}
+	return startOn(t, &fakeServer{w: 120, h: 36}, letters, sel)
+}
+
+// startBoxes is start on a tmux that can draw boxes. The backdrop is pane 0,
+// so the first tile is pane 1.
+func startBoxes(t *testing.T, letters, sel string) *world {
+	t.Helper()
+	return startOn(t, &fakeServer{w: 121, h: 36, boxes: true}, letters, sel)
+}
+
+func startOn(t *testing.T, srv *fakeServer, letters, sel string) *world {
+	t.Helper()
+	w := &world{srv: srv, ses: &fakeSessions{bar: map[string]bool{}}, found: running(letters)}
 	w.Grid = newGrid(Options{Width: 120, Height: 40, Select: sel, Sessions: w.ses,
 		Discover: func() ([]sessions.Session, error) { return w.found, w.err }})
 	w.Grid.run = w.srv.run
@@ -298,7 +364,7 @@ func TestStatusBars(t *testing.T) {
 }
 
 func TestExternalTileIsNotAttached(t *testing.T) {
-	w := &world{srv: &fakeServer{}, ses: &fakeSessions{bar: map[string]bool{}}}
+	w := &world{srv: &fakeServer{w: 120, h: 36}, ses: &fakeSessions{bar: map[string]bool{}}}
 	w.Grid = newGrid(Options{Width: 120, Height: 40, Sessions: w.ses, Discover: func() ([]sessions.Session, error) {
 		return []sessions.Session{{ID: "x", PID: 42, State: sessions.External}}, nil
 	}})
@@ -308,5 +374,84 @@ func TestExternalTileIsNotAttached(t *testing.T) {
 	}
 	if got := w.srv.panes[0].shows; !strings.Contains(got, "pid 42") || len(w.ses.bar) != 0 {
 		t.Errorf("tile = %q, bars %v", got, w.ses.bar)
+	}
+}
+
+func TestBoxes(t *testing.T) {
+	for letters, want := range map[string][]string{
+		"a":    {"0,0 121x36"},
+		"ab":   {"0,0 60x36", "61,0 60x36"},
+		"abc":  {"0,0 60x18", "61,0 60x18", "0,18 121x18"},
+		"abcd": {"0,0 60x18", "61,0 60x18", "0,18 60x18", "61,18 60x18"},
+	} {
+		w := startBoxes(t, letters, "")
+		w.check(t, letters, 1)
+		if got := w.srv.boxesAt(); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: boxes %q; want %q", letters, got, want)
+		}
+	}
+}
+
+func TestBoxesFollowTheWindow(t *testing.T) {
+	w := startBoxes(t, "abcd", "")
+	w.srv.w, w.srv.h = 80, 23
+	w.sync(false)
+	want := []string{"0,0 39x11", "40,0 40x11", "0,11 39x12", "40,11 40x12"}
+	if got := w.srv.boxesAt(); !reflect.DeepEqual(got, want) {
+		t.Errorf("boxes %q; want %q", got, want)
+	}
+	w.srv.calls = nil
+	w.sync(true)
+	if len(w.srv.calls) != 0 {
+		t.Errorf("nothing changed, but %q", w.srv.calls)
+	}
+}
+
+func TestBoxesScrollAndClose(t *testing.T) {
+	w := startBoxes(t, "abcde", "sf-d")
+	w.srv.scroll = 1
+	w.sync(false)
+	w.check(t, "cde", 3)
+	w.found = running("ab")
+	w.sync(false)
+	w.check(t, "ab", 2)
+	if got, want := w.srv.boxesAt(), []string{"0,0 60x36", "61,0 60x36"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("boxes %q; want %q", got, want)
+	}
+}
+
+func TestBackdropIsNeverLeftSelected(t *testing.T) {
+	w := startBoxes(t, "ab", "")
+	w.srv.active = 0
+	w.sync(true)
+	w.check(t, "ab", 1)
+}
+
+// The shift+arrow keys go to the pane named here; "" is the edge.
+func TestNeighbours(t *testing.T) {
+	for _, tc := range []struct {
+		letters string
+		want    []string // left right up down, per tile
+	}{
+		{"a", []string{"    "}},
+		{"ab", []string{" b  ", "a   "}},
+		{"abc", []string{" b c", "a  c", "  a "}},
+		{"abcd", []string{" b c", "a  d", " da ", "c b "}},
+	} {
+		for _, w := range []*world{start(t, tc.letters, ""), startBoxes(t, tc.letters, "")} {
+			name := map[string]string{"": " "}
+			for _, p := range w.srv.panes {
+				name[p.id] = strings.TrimPrefix(p.shows, "attach sf-")
+			}
+			var got []string
+			for _, p := range w.srv.panes {
+				if !p.base {
+					got = append(got, name[p.next["@sf_left"]]+name[p.next["@sf_right"]]+name[p.next["@sf_up"]]+name[p.next["@sf_down"]])
+				}
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("%s (boxes %v): %q; want %q", tc.letters, w.srv.boxes, got, tc.want)
+			}
+		}
 	}
 }

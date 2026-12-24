@@ -53,6 +53,11 @@ re-entering sessions one by one.
   the active tile, slate on the others, whose plain text is also faded. Text
   keeps a two-column gap from the divider on its left (tmux 3.6 or newer).
 
+- Boxes (2026-12-25): on tmux 3.8 every tile is a closed box with a blank
+  column between boxes, coral all round when active. Older versions keep
+  shared dividers. In full screen the box goes and the top row shows the
+  session's project, title and state.
+
 ## Non-goals
 
 Grids of stopped sessions, custom layouts or tile sizes, starting or stopping

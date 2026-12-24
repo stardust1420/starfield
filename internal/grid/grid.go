@@ -60,6 +60,9 @@ type Grid struct {
 	socket string            // the server's socket file, which tmux leaves behind
 	scroll int               // @sf_scroll when last read
 	rows   int               // header rows last set
+	boxes  bool              // tiles are floating panes, each with its own border
+	back   string            // the pane behind the boxes
+	placed string            // the tiles and window size last laid out
 
 	done    chan struct{}
 	wake    chan struct{}
@@ -113,14 +116,32 @@ func (g *Grid) start() error {
 
 	first := visible[0]
 	g.hideBar(first)
+	// Boxes are floating panes that can be moved into place, which takes tmux
+	// 3.8. Before that the tiles split the window and share the lines between
+	// them.
+	usage, _ := g.run("list-commands", "move-pane")
+	g.boxes = strings.Contains(usage, "[-X ")
+	rows := Header(g.o.Width, g.o.Height)
+	argv := g.argv(first)
+	if g.boxes {
+		argv = []string{"sh", "-c", stillScript, "sh", ""} // the backdrop
+	} else {
+		g.slots = []string{Key(first)}
+	}
 	args := []string{"new-session", "-d", "-s", "grid",
-		"-x", strconv.Itoa(g.o.Width), "-y", strconv.Itoa(g.o.Height), "--"}
-	if _, err := g.run(append(args, g.argv(first)...)...); err != nil {
+		"-x", strconv.Itoa(g.o.Width), "-y", strconv.Itoa(max(1, g.o.Height-rows)), "--"}
+	if _, err := g.run(append(args, argv...)...); err != nil {
 		return err
 	}
-	g.slots = []string{Key(first)}
+	if g.boxes {
+		_, _ = g.run("set-option", "-g", "pane-border-status", "top-floating")
+		_, _ = g.run("set-option", "-g", "@sf_boxes", "1")
+		if g.back, err = g.run("display-message", "-p", "-t", target, "#{pane_id}"); err != nil {
+			return err
+		}
+	}
 	g.socket, _ = g.run("display-message", "-p", "#{socket_path}")
-	g.setRows(Header(g.o.Width, g.o.Height), false)
+	g.setRows(rows, false)
 	panes, err := g.panes()
 	if err != nil {
 		return err
@@ -202,6 +223,7 @@ type view struct {
 	panes  []pane
 	zoomed bool
 	scroll int
+	w, h   int // of the window
 }
 
 func (v view) active() int {
@@ -213,24 +235,31 @@ func (v view) active() int {
 	return 0
 }
 
+// panes reads the tiles; the backdrop behind boxes isn't one.
 func (g *Grid) panes() (view, error) {
 	out, err := g.run("list-panes", "-t", target, "-F",
-		"#{pane_id} #{pane_active} #{pane_dead} #{window_zoomed_flag} #{@sf_scroll} #{pane_width}")
+		"#{pane_id} #{pane_active} #{pane_dead} #{window_zoomed_flag} #{@sf_scroll} #{pane_width} "+
+			"#{window_width} #{window_height}")
 	if err != nil {
 		return view{}, err
 	}
 	var v view
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Fields(line)
-		if len(f) < 6 {
+		if len(f) < 8 {
+			continue
+		}
+		v.zoomed = f[3] == "1"
+		v.scroll, _ = strconv.Atoi(f[4])
+		v.w, _ = strconv.Atoi(f[6])
+		v.h, _ = strconv.Atoi(f[7])
+		if f[0] == g.back {
 			continue
 		}
 		width, _ := strconv.Atoi(f[5])
 		v.panes = append(v.panes, pane{id: f[0], width: width, active: f[1] == "1", dead: f[2] == "1"})
-		v.zoomed = f[3] == "1"
-		v.scroll, _ = strconv.Atoi(f[4])
 	}
-	if len(v.panes) == 0 {
+	if v.w == 0 || len(v.panes) == 0 && g.placed != "" {
 		return v, errors.New("no panes")
 	}
 	return v, nil
@@ -244,7 +273,14 @@ func (g *Grid) sync(tick bool) {
 	if err != nil {
 		return
 	}
-	g.resize(v.zoomed)
+	if g.resize(v.zoomed) { // which changes the window's height
+		if v, err = g.panes(); err != nil {
+			return
+		}
+	}
+	if !v.zoomed {
+		g.place(v)
+	}
 
 	if moved := v.scroll - g.scroll; moved != 0 {
 		g.scroll = v.scroll
@@ -332,13 +368,21 @@ func (g *Grid) show(v view, index int, revive bool) error {
 			continue
 		}
 		g.hideBar(s)
-		args := []string{"split-window", "-d", "-t", v.panes[i-1].id, "--"}
+		var args []string
+		if g.boxes {
+			args = append([]string{"new-pane", "-d", "-t", target}, boxFor(i, len(visible), v.w, v.h).size()...)
+			args = append(args, boxFor(i, len(visible), v.w, v.h).at()...)
+			args = append(args, "--")
+		} else {
+			args = []string{"split-window", "-d", "-t", v.panes[i-1].id, "--"}
+		}
 		if _, err := g.run(append(args, g.argv(s)...)...); err != nil {
 			return err
 		}
 		g.setSlot(i, key)
-		// Even out now, or the next split may not fit.
-		g.layout(i + 1)
+		if !g.boxes {
+			g.split(i + 1) // even out now, or the next split may not fit
+		}
 		changed = true
 		next, err := g.panes()
 		if err != nil {
@@ -360,8 +404,8 @@ func (g *Grid) show(v view, index int, revive bool) error {
 	if len(g.slots) > len(visible) {
 		g.slots = g.slots[:len(visible)]
 	}
+	g.place(v)
 	if changed {
-		g.layout(len(visible))
 		// The labels are cut to the new widths.
 		if next, err := g.panes(); err == nil && len(next.panes) == len(visible) {
 			v.panes = next.panes
@@ -370,7 +414,7 @@ func (g *Grid) show(v view, index int, revive bool) error {
 
 	g.setLabels(v)
 	_, _ = g.run("set-option", "-g", "@sf_pos", g.board.Position())
-	if want := v.panes[min(index, len(visible)-1)]; !want.active {
+	if want := v.panes[max(0, min(index, len(visible)-1))]; !want.active {
 		_, _ = g.run("select-pane", "-t", want.id)
 	}
 	return nil
@@ -399,9 +443,92 @@ func (g *Grid) setSlot(i int, key string) {
 	g.slots[i] = key
 }
 
-// layout splits the window evenly. tiled puts three as two over one wide,
+// place lays the tiles out for the window's size and tells each which tile
+// is next to it, for the shift+arrow keys. It does nothing if neither the
+// tiles nor the size have changed.
+func (g *Grid) place(v view) {
+	n := len(v.panes)
+	want := fmt.Sprint(v.w, v.h)
+	for _, p := range v.panes {
+		want += " " + p.id
+	}
+	if n == 0 || want == g.placed {
+		return
+	}
+	if g.boxes {
+		for i, p := range v.panes {
+			b := boxFor(i, n, v.w, v.h)
+			_, _ = g.run(append([]string{"resize-pane", "-t", p.id}, b.size()...)...)
+			_, _ = g.run(append([]string{"move-pane", "-s", p.id, "-t", p.id}, b.at()...)...)
+		}
+	} else {
+		g.split(n)
+	}
+	for i, p := range v.panes {
+		left, right, up, down := neighbours(i, n)
+		for _, to := range []struct {
+			option string
+			tile   int
+		}{{"@sf_left", left}, {"@sf_right", right}, {"@sf_up", up}, {"@sf_down", down}} {
+			id := ""
+			if to.tile >= 0 {
+				id = v.panes[to.tile].id
+			}
+			_, _ = g.run("set-option", "-p", "-t", p.id, to.option, id)
+		}
+	}
+	g.placed = want
+}
+
+// neighbours is the tiles next to tile i of n, -1 at the edge. With three,
+// the last one is as wide as the two above it.
+func neighbours(i, n int) (left, right, up, down int) {
+	left, right, up, down = -1, -1, -1, -1
+	if i%columns > 0 {
+		left = i - 1
+	} else if i+1 < n {
+		right = i + 1
+	}
+	if i >= columns {
+		up = i - columns
+	} else if n > columns {
+		down = min(i+columns, n-1)
+	}
+	return
+}
+
+// box is a tile's place in the window, its border included.
+type box struct{ x, y, w, h int }
+
+func (b box) size() []string { return []string{"-x", strconv.Itoa(b.w), "-y", strconv.Itoa(b.h)} }
+func (b box) at() []string   { return []string{"-X", strconv.Itoa(b.x), "-Y", strconv.Itoa(b.y)} }
+
+// boxFor is the box of tile i of n in a w by h window: two columns with a
+// blank one between them, and the last tile across both if it is alone in
+// its row.
+func boxFor(i, n, w, h int) box {
+	b := box{w: w, h: h}
+	if alone := i == n-1 && i%columns == 0; !alone {
+		half := (w - 1) / 2
+		b.w = half
+		if i%columns == 1 {
+			b.x = half + 1
+			b.w = w - b.x
+		}
+	}
+	if n > columns {
+		b.h = h / 2
+		if i >= columns {
+			b.y = b.h
+			b.h = h - b.y
+		}
+	}
+	return b
+}
+
+// split divides the window evenly. tiled puts three as two over one wide,
 // but two one above the other, where side by side suits a terminal better.
-func (g *Grid) layout(n int) {
+func (g *Grid) split(n int) {
 	name := "tiled"
 	if n == 2 {
 		name = "even-horizontal"
@@ -419,28 +546,35 @@ func (g *Grid) hideBar(s sessions.Session) {
 	_ = g.o.Sessions.SetStatusBar(s.TmuxName, false)
 }
 
+// stillScript prints its argument and then ignores the keyboard.
+const stillScript = `printf '%s' "$1"; stty raw -echo; exec sleep 2147483647`
+
 // argv is what a session's tile runs. A session in another terminal gets a
 // still page that ignores the keyboard.
 func (g *Grid) argv(s sessions.Session) []string {
 	if s.TmuxName != "" {
 		return g.o.Sessions.TileArgv(s.TmuxName)
 	}
-	return []string{"sh", "-c", `printf '%s' "$1"; stty raw -echo; exec sleep 2147483647`, "sh", ExternalText(s)}
+	return []string{"sh", "-c", stillScript, "sh", ExternalText(s)}
 }
 
-// resize shows or hides the header art to suit the terminal's size now.
-func (g *Grid) resize(zoomed bool) {
+// resize shows or hides the header art to suit the terminal's size now, and
+// reports whether that changed.
+func (g *Grid) resize(zoomed bool) bool {
 	out, err := g.run("list-clients", "-t", "=grid", "-F", "#{client_width} #{client_height}")
 	if err != nil {
-		return
+		return false
 	}
 	var w, h int
 	if n, _ := fmt.Sscan(out, &w, &h); n != 2 {
-		return // not attached yet
+		return false // not attached yet
 	}
-	if rows := Header(w, h); rows != g.rows {
-		g.setRows(rows, zoomed)
+	rows := Header(w, h)
+	if rows == g.rows {
+		return false
 	}
+	g.setRows(rows, zoomed)
+	return true
 }
 
 // setRows sets the header's height. While zoomed only the info row shows;
