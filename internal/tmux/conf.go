@@ -2,12 +2,10 @@ package tmux
 
 import "strings"
 
-// RenderConf returns the private tmux config: Ghostty-friendly terminal
-// features, no prefix key, a root-table detach key, and a themed status bar.
-func RenderConf(detachKey string) string {
+// BaseConf is the terminal setup every starfield tmux server shares.
+func BaseConf() string {
 	var b strings.Builder
 	w := func(s string) { b.WriteString(s + "\n") }
-	w("# starfield private tmux config (generated; edits are overwritten)")
 	w(`set -g default-terminal "tmux-256color"`)
 	w(`set -as terminal-features ",xterm-ghostty:RGB:extkeys,xterm-256color:RGB"`)
 	w("# extended keys so shift+enter reaches Claude")
@@ -19,9 +17,19 @@ func RenderConf(detachKey string) string {
 	w("set -s set-clipboard on")
 	w("set -g allow-passthrough on")
 	w("set -g focus-events on")
-	w("# no prefix; the only binding is the detach key")
+	w("# no prefix, so C-b reaches Claude")
 	w("set -g prefix None")
 	w("unbind C-b")
+	return b.String()
+}
+
+// RenderConf returns the private tmux config: Ghostty-friendly terminal
+// features, no prefix key, a root-table detach key, and a themed status bar.
+func RenderConf(detachKey string) string {
+	var b strings.Builder
+	w := func(s string) { b.WriteString(s + "\n") }
+	w("# starfield private tmux config (generated; edits are overwritten)")
+	b.WriteString(BaseConf())
 	w("bind -n " + detachKey + " detach-client")
 	w("# status bar")
 	w("set -g status on")
