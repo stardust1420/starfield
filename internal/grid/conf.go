@@ -36,10 +36,11 @@ var (
 	artShades = [3]string{"#f0ab88", coral, "#c4643f"}
 )
 
-// The smallest window that shows the art.
+// The smallest window that shows the art, and the whole info row.
 const (
 	artMinWidth  = 74
 	artMinHeight = 36
+	infoWidth    = 100 // narrower than this, the info row is abbreviated
 )
 
 // Header is the rows the header takes in a window of this size: the art and
@@ -128,16 +129,22 @@ func RenderConf(gridKey, zoomKey, detachKey string) string {
 	w(`set -g @sf_rows 1`)
 
 	w("# header: the art over an info row, or the info row alone")
-	keys := []string{"shift+arrows move"}
+	keys, short := []string{"shift+arrows move"}, []string{"shift+arrows"}
 	if zoomKey != "" {
 		keys = append(keys, zoomKey+" full screen")
+		short = append(short, zoomKey+" full")
 	}
 	if gridKey != "" {
 		keys = append(keys, gridKey+" back")
+		short = append(short, gridKey+" back")
 	}
 	keys = append(keys, detachKey+" projects")
-	info := fg(coral, " ✦ mission control  ") + fg(text, "#{@sf_pos}") +
-		"#[align=right]" + fg(dim, strings.Join(keys, " · ")+" ")
+	short = append(short, detachKey+" projects")
+	row := func(name string, keys []string) string {
+		return fg(coral, " ✦ "+name) + fg(text, "#{@sf_pos}") +
+			"#[align=right]" + fg(dim, strings.Join(keys, " · ")+" ")
+	}
+	info := fmt.Sprintf("#{?#{e|<:#{client_width},%d},%s,%s}", infoWidth, row("", short), row("mission control  ", keys))
 	art := func(i int) string {
 		return "#[align=centre]" + fg(artShades[i], artStarfield[i]+"   "+artMission[i])
 	}
@@ -151,15 +158,18 @@ func RenderConf(gridKey, zoomKey, detachKey string) string {
 	w(`set -g status-format[3] "%s"`, info)
 
 	w("# keys; while a tile is zoomed, shift+arrows go to its session")
-	if gridKey != "" {
-		w(`bind -n %s detach-client`, gridKey)
+	bind := func(key, format string, args ...any) {
+		b.WriteString(tmux.Bind(key, fmt.Sprintf(format, args...)))
 	}
-	w(`bind -n %s detach-client -E "exit %d"`, detachKey, ExitHome)
+	if gridKey != "" {
+		bind(gridKey, `detach-client`)
+	}
+	bind(detachKey, `detach-client -E "exit %d"`, ExitHome)
 	if zoomKey != "" {
-		w(`bind -n %s { resize-pane -Z ; if -F "#{window_zoomed_flag}" { set -g status on } { set -gF status "#{?#{==:#{@sf_rows},1},on,#{@sf_rows}}" } }`, zoomKey)
+		bind(zoomKey, `{ resize-pane -Z ; if -F "#{window_zoomed_flag}" { set -g status on } { set -gF status "#{?#{==:#{@sf_rows},1},on,#{@sf_rows}}" } }`)
 	}
 	move := func(key, edge, atEdge, dir string) {
-		w(`bind -n %s { if -F "#{window_zoomed_flag}" { send-keys %s } { if -F "#{%s}" { %s } { select-pane %s } } }`, key, key, edge, atEdge, dir)
+		bind(key, `{ if -F "#{window_zoomed_flag}" { send-keys %s } { if -F "#{%s}" { %s } { select-pane %s } } }`, key, edge, atEdge, dir)
 	}
 	scroll := func(op string) string {
 		return `set -gF @sf_scroll "#{e|` + op + `:#{@sf_scroll},1}" ; wait-for -S sf-grid`

@@ -187,17 +187,19 @@ func (c *Client) Run(args ...string) (string, error) {
 	return text, nil
 }
 
-// ApplyKeys binds the grid key on a server that is already running, which
-// read its config when it started, maybe under an older starfield. With no
-// server there is nothing to do.
+// ApplyKeys binds the detach and grid keys on a server that is already
+// running, which read its config when it started, maybe with other keys or
+// under an older starfield. With no server there is nothing to do.
 func (c *Client) ApplyKeys(detachKey, gridKey string) error {
-	if gridKey == "" {
-		return nil
+	var cmds [][]string
+	for _, table := range append([]string{"root"}, copyTables...) {
+		cmds = append(cmds, []string{"bind-key", "-T", table, detachKey, "detach-client"})
+		if gridKey != "" {
+			cmds = append(cmds, append([]string{"bind-key", "-T", table, gridKey}, gridBinding...))
+		}
 	}
-	for _, args := range [][]string{
-		append([]string{"bind-key", "-n", gridKey}, gridBinding...),
-		{"set-option", "-g", "status-right", statusRight(detachKey, gridKey)},
-	} {
+	cmds = append(cmds, []string{"set-option", "-g", "status-right", statusRight(detachKey, gridKey)})
+	for _, args := range cmds {
 		if out, err := c.do(args...); err != nil {
 			if noServer(out, err) {
 				return nil

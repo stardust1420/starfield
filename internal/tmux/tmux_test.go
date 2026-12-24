@@ -111,6 +111,11 @@ func TestRenderConfBindsGridKey(t *testing.T) {
 			t.Errorf("conf missing %q", want)
 		}
 	}
+	for _, want := range []string{"bind -T copy-mode C-a ", "bind -T copy-mode-vi C-a ", "bind -T copy-mode C-] "} {
+		if !strings.Contains(conf, want) {
+			t.Errorf("conf missing %q: the key would fail while scrolled back", want)
+		}
+	}
 	if strings.Contains(RenderConf("C-]", ""), "@sf_next") {
 		t.Error("grid key bound though it is off")
 	}
@@ -138,15 +143,22 @@ func TestApplyKeys(t *testing.T) {
 	}
 
 	c, calls := fakeRun(func([]string) (string, error) { return "", nil })
-	if err := c.ApplyKeys("C-]", ""); err != nil || len(*calls) != 0 {
-		t.Errorf("key off: %v, calls %v", err, *calls)
-	}
-	if err := c.ApplyKeys("C-]", "C-a"); err != nil {
+	if err := c.ApplyKeys("C-q", "C-a"); err != nil {
 		t.Fatal(err)
 	}
-	if len(*calls) != 2 || (*calls)[0] != `bind-key -n C-a set-option @sf_next grid \; detach-client` ||
-		!strings.HasPrefix((*calls)[1], "set-option -g status-right ") || !strings.Contains((*calls)[1], "C-a grid") {
+	var want []string
+	for _, table := range []string{"root", "copy-mode", "copy-mode-vi"} {
+		want = append(want, "bind-key -T "+table+" C-q detach-client",
+			"bind-key -T "+table+` C-a set-option @sf_next grid \; detach-client`)
+	}
+	want = append(want, "set-option -g status-right "+statusRight("C-q", "C-a"))
+	if !reflect.DeepEqual(*calls, want) {
 		t.Errorf("calls = %q", *calls)
+	}
+
+	*calls = nil
+	if err := c.ApplyKeys("C-]", ""); err != nil || strings.Contains(strings.Join(*calls, " "), "@sf_next") {
+		t.Errorf("grid off: %v, calls %q", err, *calls)
 	}
 }
 

@@ -103,6 +103,13 @@ func TestRenderConf(t *testing.T) {
 			t.Errorf("conf missing %q", want)
 		}
 	}
+	for _, table := range []string{"copy-mode", "copy-mode-vi"} { // scrolled back
+		for _, key := range []string{"C-a", "C-]", "C-Enter", "S-Up"} {
+			if !strings.Contains(conf, "bind -T "+table+" "+key+" ") {
+				t.Errorf("%s not bound in %s", key, table)
+			}
+		}
+	}
 	if conf := RenderConf("C-a", "", "C-]"); strings.Contains(conf, "resize-pane") || strings.Contains(conf, "full screen") {
 		t.Error("conf binds full screen without a key")
 	}

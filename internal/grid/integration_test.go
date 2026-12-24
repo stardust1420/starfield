@@ -38,6 +38,9 @@ func TestGridLifecycle(t *testing.T) {
 	}
 	t.Setenv("TMUX_TMPDIR", tmp)
 	t.Setenv("TMUX", "")
+	// tmux picks its copy-mode keys from these; emacs ones bind C-a.
+	t.Setenv("EDITOR", "")
+	t.Setenv("VISUAL", "")
 	server := func(name, conf string) *tmux.Client {
 		c := &tmux.Client{Bin: bin, Socket: name, ConfPath: tmp + "/" + name + ".conf"}
 		if err := os.WriteFile(c.ConfPath, []byte(conf), 0o644); err != nil {
@@ -184,10 +187,34 @@ func TestGridLifecycle(t *testing.T) {
 	eventually(t, "the detach key exits 10", func() bool { return strings.Contains(screen(), fmt.Sprintf("EXIT-%d", ExitHome)) })
 	g.Close()
 
+	// The grid key also works in a session that is scrolled back.
+	_, _ = term.Run("kill-server")
+	time.Sleep(200 * time.Millisecond)
+	if _, err := term.Run("new-session", "-d", "-s", "t", "-x", "80", "-y", "24", "--",
+		"sh", "-c", strings.Join(ses.TileArgv("sf-a"), " ")+"; echo EXIT-$?; exec cat"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "attached", func() bool { return strings.Contains(screen(), "hello") })
+	if _, err := ses.Run("copy-mode", "-t", "=sf-a:"); err != nil {
+		t.Fatal(err)
+	}
+	press("C-a")
+	eventually(t, "the grid key leaves a scrolled-back session", func() bool { return strings.Contains(screen(), "EXIT-0") })
+	if !ses.TakeGrid("sf-a") {
+		t.Error("no marker from a scrolled-back session")
+	}
+
 	_, _ = term.Run("kill-server")
 	time.Sleep(200 * time.Millisecond)
 	g = open()
 	eventually(t, "reopened again", shows("abde"))
+	if _, err := term.Run("resize-window", "-t", "=t:", "-x", "80", "-y", "24"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the whole info row fits 80 columns", func() bool {
+		row := strings.Split(screen(), "\n")[0]
+		return strings.Contains(row, "1–4 of 4") && strings.Contains(row, "shift+arrows") && strings.Contains(row, "C-] projects")
+	})
 	for _, r := range "abde" {
 		_ = ses.Kill("sf-" + string(r))
 	}

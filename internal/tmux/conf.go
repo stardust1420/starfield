@@ -23,6 +23,21 @@ func BaseConf() string {
 	return b.String()
 }
 
+// copyTables are the key tables of a pane that is scrolled back (which one
+// depends on $EDITOR). Their own bindings win over the root table's, and the
+// emacs one has C-a, so every starfield key is bound in them as well.
+var copyTables = []string{"copy-mode", "copy-mode-vi"}
+
+// Bind returns the config lines that make key run command, whether or not
+// the pane is scrolled back.
+func Bind(key, command string) string {
+	out := "bind -n " + key + " " + command + "\n"
+	for _, table := range copyTables {
+		out += "bind -T " + table + " " + key + " " + command + "\n"
+	}
+	return out
+}
+
 // gridMarker is the session option the grid key leaves for TakeGrid.
 const gridMarker = "@sf_next"
 
@@ -47,9 +62,9 @@ func RenderConf(detachKey, gridKey string) string {
 	w := func(s string) { b.WriteString(s + "\n") }
 	w("# starfield private tmux config (generated; edits are overwritten)")
 	b.WriteString(BaseConf())
-	w("bind -n " + detachKey + " detach-client")
+	b.WriteString(Bind(detachKey, "detach-client"))
 	if gridKey != "" {
-		w("bind -n " + gridKey + " " + strings.Join(gridBinding, " "))
+		b.WriteString(Bind(gridKey, strings.Join(gridBinding, " ")))
 	}
 	w("# status bar")
 	w("set -g status on")
