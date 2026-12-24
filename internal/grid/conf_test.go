@@ -12,6 +12,10 @@ import (
 
 var styles = regexp.MustCompile(`#\[[^]]*\]`)
 
+func plainLabel(s sessions.Session, width int) string {
+	return styles.ReplaceAllString(Label(s, width), "")
+}
+
 func TestLabel(t *testing.T) {
 	s := func(st sessions.State, status string) sessions.Session {
 		return sessions.Session{Dir: "/x/api", Title: "Fix sync", State: st, Status: status}
@@ -22,23 +26,23 @@ func TestLabel(t *testing.T) {
 		s    sessions.Session
 		want string
 	}{
-		{s(sessions.Running, "busy"), "● api · Fix sync · running"},
-		{s(sessions.Running, "idle"), "○ api · Fix sync · idle"},
-		{s(sessions.Running, "waiting"), "● api · Fix sync · waiting"},
-		{s(sessions.Running, ""), "○ api · Fix sync · idle"},
-		{s(sessions.Starting, ""), "◔ api · Fix sync · starting"},
-		{s(sessions.External, "busy"), "◌ api · Fix sync · external · running"},
-		{noDir, "● (unknown directory) · Fix sync · running"},
-		{noTitle, "● api · running"},
+		{s(sessions.Running, "busy"), "api │ Fix sync  ● RUNNING "},
+		{s(sessions.Running, "idle"), "api │ Fix sync  ○ IDLE "},
+		{s(sessions.Running, "waiting"), "api │ Fix sync  ● WAITING "},
+		{s(sessions.Running, ""), "api │ Fix sync  ○ IDLE "},
+		{s(sessions.Starting, ""), "api │ Fix sync  ◔ STARTING "},
+		{s(sessions.External, "busy"), "api │ Fix sync  ◌ EXTERNAL · RUNNING "},
+		{noDir, "(unknown directory) │ Fix sync  ● RUNNING "},
+		{noTitle, "api  ● RUNNING "},
 	} {
-		if got := styles.ReplaceAllString(Label(tc.s), ""); got != tc.want {
+		if got := plainLabel(tc.s, 100); got != tc.want {
 			t.Errorf("Label = %q; want %q", got, tc.want)
 		}
 	}
 }
 
 func TestLabelEscapesFormats(t *testing.T) {
-	got := Label(sessions.Session{Dir: "/x/a#b", Title: "#[fg=red]x #(id)", State: sessions.Running})
+	got := Label(sessions.Session{Dir: "/x/a#b", Title: "#[fg=red]x #(id)", State: sessions.Running}, 100)
 	for _, want := range []string{"##[fg=red]x ##(id)", "a##b"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("Label = %q; missing %q", got, want)
@@ -46,11 +50,25 @@ func TestLabelEscapesFormats(t *testing.T) {
 	}
 }
 
-func TestLabelCutsLongTitle(t *testing.T) {
-	got := styles.ReplaceAllString(Label(sessions.Session{Dir: "/x/api", Title: strings.Repeat("t", 200), State: sessions.Running}), "")
-	title := strings.Split(got, " · ")[1]
-	if lipgloss.Width(title) != 40 || !strings.HasSuffix(title, "…") {
-		t.Errorf("title = %q", title)
+// tmux cuts the right-hand side first, so a label that is too long would
+// lose the state.
+func TestLabelFitsItsTile(t *testing.T) {
+	long := sessions.Session{Dir: "/x/" + strings.Repeat("p", 60), Title: strings.Repeat("t", 200), State: sessions.Running}
+	short := long
+	short.Dir = "/x/api"
+	for _, width := range []int{30, 40, 66, 120} {
+		for _, s := range []sessions.Session{long, short} {
+			got := plainLabel(s, width)
+			if w := lipgloss.Width(got); w > width-labelInset {
+				t.Errorf("width %d: label is %d cells", width, w)
+			}
+			if !strings.HasSuffix(got, "○ IDLE ") {
+				t.Errorf("width %d: state lost in %q", width, got)
+			}
+		}
+		if got := plainLabel(short, width); !strings.HasPrefix(got, "api │ t") {
+			t.Errorf("width %d: %q", width, got)
+		}
 	}
 }
 
@@ -92,7 +110,8 @@ func TestRenderConf(t *testing.T) {
 	conf := RenderConf("C-a", "C-Enter", "C-]")
 	for _, want := range []string{
 		"set -s extended-keys on", "set -g prefix None", "set -g mouse on",
-		"set -g pane-border-status top", `set -g pane-border-format " #{@sf_label} "`,
+		"set -g pane-border-status top", "#{?pane_active,", "#{@sf_label}",
+		"set -gq pane-scrollbars on", // -q: tmux before 3.6 has none
 		"set -g remain-on-exit on", `set-hook -g pane-died "wait-for -S sf-grid"`,
 		"bind -n C-a detach-client\n", `bind -n C-] detach-client -E "exit 10"`,
 		"bind -n C-Enter { resize-pane -Z", "bind -n S-Up {", "bind -n S-Down {",

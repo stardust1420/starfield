@@ -48,6 +48,11 @@ re-entering sessions one by one.
 - Keys are configurable: `STARFIELD_GRID_KEY` (`C-a`), `STARFIELD_ZOOM_KEY`
   (`C-Enter`), checked like the detach key.
 
+- Tiles (2026-12-25, after first use): a solid header bar per tile with the
+  project in bold, the title, and the state as a badge at the right; coral on
+  the active tile, slate on the others, whose plain text is also faded. Text
+  keeps a two-column gap from the divider on its left (tmux 3.6 or newer).
+
 ## Non-goals
 
 Grids of stopped sessions, custom layouts or tile sizes, starting or stopping

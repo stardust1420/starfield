@@ -193,6 +193,7 @@ func (g *Grid) refresh() {
 
 type pane struct {
 	id           string
+	width        int
 	active, dead bool
 }
 
@@ -214,17 +215,18 @@ func (v view) active() int {
 
 func (g *Grid) panes() (view, error) {
 	out, err := g.run("list-panes", "-t", target, "-F",
-		"#{pane_id} #{pane_active} #{pane_dead} #{window_zoomed_flag} #{@sf_scroll}")
+		"#{pane_id} #{pane_active} #{pane_dead} #{window_zoomed_flag} #{@sf_scroll} #{pane_width}")
 	if err != nil {
 		return view{}, err
 	}
 	var v view
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Fields(line)
-		if len(f) < 5 {
+		if len(f) < 6 {
 			continue
 		}
-		v.panes = append(v.panes, pane{id: f[0], active: f[1] == "1", dead: f[2] == "1"})
+		width, _ := strconv.Atoi(f[5])
+		v.panes = append(v.panes, pane{id: f[0], width: width, active: f[1] == "1", dead: f[2] == "1"})
 		v.zoomed = f[3] == "1"
 		v.scroll, _ = strconv.Atoi(f[4])
 	}
@@ -360,6 +362,10 @@ func (g *Grid) show(v view, index int, revive bool) error {
 	}
 	if changed {
 		g.layout(len(visible))
+		// The labels are cut to the new widths.
+		if next, err := g.panes(); err == nil && len(next.panes) == len(visible) {
+			v.panes = next.panes
+		}
 	}
 
 	g.setLabels(v)
@@ -377,7 +383,7 @@ func (g *Grid) setLabels(v view) {
 			if i >= len(g.slots) || g.slots[i] != Key(s) {
 				continue
 			}
-			if label := Label(s); g.labels[p.id] != label {
+			if label := Label(s, p.width); g.labels[p.id] != label {
 				if _, err := g.run("set-option", "-p", "-t", p.id, "@sf_label", label); err == nil {
 					g.labels[p.id] = label
 				}

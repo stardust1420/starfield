@@ -20,7 +20,7 @@ Starfield is a terminal UI for Claude Code. It finds every session in every dire
   - `n` inside a project starts a new Claude session there at once.
   - `n` on the projects screen opens a fuzzy directory picker. It lists the folders you've used Claude in, most recent first, and the git repos under your roots.
   - In the picker, type a path (`/`, `~`, `.`) to use any directory. Type a plain name like `myproj` to create `~/Developer/myproj` and start there.
-- **Mission control.** `ctrl+a` shows every active session side by side, live, four at a time: each tile has its project, title and state (running, idle, starting, external), and you type into the one you select. `ctrl+enter` makes a tile full screen. It opens from any screen but the directory picker, even from inside a session, and `ctrl+a` again takes you back there.
+- **Mission control.** `ctrl+a` shows every active session side by side, live, four at a time: each tile has a header bar with its project, title and state (running, idle, waiting, starting, external), and you type into the selected one, which has the coral bar while the others are faded. `ctrl+enter` makes a tile full screen. It opens from any screen but the directory picker, even from inside a session, and `ctrl+a` again takes you back there.
 - **Live preview.** `p` opens a panel with the selected session's screen, refreshed every 2 seconds, so you can see what Claude is doing without attaching. For stopped and external sessions it shows the full last prompt.
 - **Stop safely.** `x` stops a managed session after a confirmation. Stopped sessions can be resumed later.
 - **Filter, focus, look back.**

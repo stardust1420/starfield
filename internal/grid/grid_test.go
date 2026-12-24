@@ -50,7 +50,7 @@ func (f *fakeServer) run(args ...string) (string, error) {
 		var out []string
 		for i, p := range f.panes {
 			b := map[bool]int{true: 1}
-			out = append(out, fmt.Sprintf("%s %d %d %d %d", p.id, b[i == f.active], b[p.dead], b[f.zoomed], f.scroll))
+			out = append(out, fmt.Sprintf("%s %d %d %d %d %d", p.id, b[i == f.active], b[p.dead], b[f.zoomed], f.scroll, 120/min(len(f.panes), 2)))
 		}
 		return strings.Join(out, "\n"), nil
 	case "list-clients":
@@ -170,7 +170,7 @@ func TestSyncUpdatesLabels(t *testing.T) {
 	w.found = running("ab")
 	w.found[1].Status = "busy"
 	w.sync(true)
-	if got := w.srv.panes[1].label; !strings.Contains(got, "running") {
+	if got := w.srv.panes[1].label; !strings.Contains(got, "RUNNING") {
 		t.Errorf("label = %q", got)
 	}
 }
@@ -183,6 +183,16 @@ func TestSyncSessionEnds(t *testing.T) {
 	w.check(t, "ac", 1) // c stays selected in its new place
 	if !w.srv.called("select-layout") {
 		t.Error("layout not reapplied")
+	}
+}
+
+func TestSyncRefitsLabelsToNewLayout(t *testing.T) {
+	w := start(t, "ab", "")
+	w.found = running("a")
+	w.found[0].Title = strings.Repeat("t", 200)
+	w.sync(false)
+	if got, want := w.srv.panes[0].label, Label(w.found[0], 120); got != want {
+		t.Errorf("label = %q; want it cut for the full width", got)
 	}
 }
 
@@ -265,7 +275,7 @@ func TestSyncUpdatesLabelInFullScreen(t *testing.T) {
 	w.found = running("ab")
 	w.found[0].Status = "busy"
 	w.sync(true)
-	if got := w.srv.panes[0].label; !strings.Contains(got, "running") {
+	if got := w.srv.panes[0].label; !strings.Contains(got, "RUNNING") {
 		t.Errorf("label = %q", got)
 	}
 }

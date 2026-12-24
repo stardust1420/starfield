@@ -49,7 +49,7 @@ func TestGridLifecycle(t *testing.T) {
 		return c
 	}
 	ses := server("ses", tmux.RenderConf("C-]", "C-a"))
-	term := server("term", "set -g prefix None\nset -s extended-keys always\nset -g default-terminal tmux-256color\nset -g status off\n")
+	term := server("term", "set -g prefix None\nset -s extended-keys always\nset -g default-terminal tmux-256color\nset -g status off\nset -as terminal-features \",*:RGB\"\n")
 	t.Cleanup(func() {
 		_, _ = term.Run("kill-server")
 		_, _ = ses.Run("kill-server")
@@ -122,12 +122,25 @@ func TestGridLifecycle(t *testing.T) {
 		t.Errorf("conf errors: %s", msgs)
 	}
 
+	if s := screen(); !strings.Contains(s, "▸ api │ title-a") || strings.Count(s, "▸ ") != 1 || strings.Count(s, "○ IDLE") != 4 {
+		t.Errorf("headers don't mark one active tile and four states:\n%s", s)
+	}
+
+	if v, _ := g.run("display-message", "-p", "#{pane-scrollbars}"); v == "on" { // tmux 3.6
+		if left, _ := g.run("display-message", "-p", "-t", target+".0", "#{pane_left}"); left != "2" {
+			t.Errorf("tile starts at column %s; want a gap of 2", left)
+		}
+	}
+
 	press("hello", "Enter")
 	eventually(t, "typing reaches the selected session", func() bool { return strings.Contains(text("sf-a"), "hello") })
 	for _, other := range []string{"sf-b", "sf-c", "sf-d"} {
 		if strings.Contains(text(other), "hello") {
 			t.Errorf("typing also reached %s", other)
 		}
+	}
+	if out, _ := term.Run("capture-pane", "-p", "-e", "-t", "=t:"); regexp.MustCompile(`139;144;168m *hello`).MatchString(out) {
+		t.Error("the active tile's text is faded")
 	}
 	press("S-Left") // already leftmost: must not wrap round
 	press("S-Right")

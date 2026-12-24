@@ -19,6 +19,11 @@ const (
 	dim    = "#565f89"
 	text   = "#a9b1d6"
 	border = "#3b4261"
+	amber  = "#e0af68"
+	ink    = "#1a1b26" // the dark of the header, and text on coral
+	slate  = "#2f3549" // the header bar of a tile that isn't active
+	bright = "#e6e9f5"
+	faded  = "#8b90a8" // text in a tile that isn't active; reads on dark and light
 )
 
 // The header art, half the height of the home screen's banner.
@@ -78,27 +83,38 @@ func activity(status string) string {
 	return clean(status)
 }
 
-// Label is a tile's border title, in tmux format syntax:
-// "● project · title · state".
-func Label(s sessions.Session) string {
+// labelInset is the part of a tile's header that isn't its label: the edge
+// tmux draws first, the active marker and the last cell.
+const labelInset = 6
+
+// Label is a tile's header text, in tmux format syntax, for a tile of this
+// width: "project │ title", and the state as a badge at the right. The
+// project and title take the colours of the bar they are on, which shows
+// the active tile. They are cut to fit, since tmux would cut the state.
+func Label(s sessions.Session, width int) string {
 	state := activity(s.Status)
 	glyph, colour := "●", green
 	switch {
 	case s.State == sessions.Starting:
-		glyph, colour, state = "◔", coral, "starting"
+		glyph, colour, state = "◔", amber, "starting"
 	case s.State == sessions.External:
 		glyph, colour, state = "◌", steel, "external · "+state
 	case state == "idle":
-		glyph, colour = "○", dim
+		glyph, colour = "○", text
 	case state != "running": // e.g. waiting for the user
-		colour = coral
+		colour = amber
 	}
-	sep := fg(dim, " · ")
-	out := fg(colour, glyph+" ") + fg(text, escape(projectOf(s)))
-	if title := clean(s.Title); title != "" {
-		out += sep + fg(text, escape(ansi.Truncate(title, 40, "…")))
+	badge := " " + glyph + " " + strings.ToUpper(state) + " "
+
+	room := max(0, width-labelInset-ansi.StringWidth(badge)-1)
+	project := ansi.Truncate(projectOf(s), room, "…")
+	out := "#[bold]" + escape(project) + "#[nobold]"
+	const sep = " │ "
+	room -= ansi.StringWidth(project) + ansi.StringWidth(sep)
+	if title := clean(s.Title); title != "" && room > 1 {
+		out += sep + escape(ansi.Truncate(title, room, "…"))
 	}
-	return out + sep + fg(colour, escape(state))
+	return out + " #[align=right]#[bg=" + ink + "]#[bold]" + fg(colour, escape(badge))
 }
 
 // ExternalText fills the tile of a session in another terminal, which can't
@@ -119,9 +135,24 @@ func RenderConf(gridKey, zoomKey, detachKey string) string {
 	w("# starfield grid tmux config (generated)")
 	b.WriteString(tmux.BaseConf())
 	w(`set -g pane-border-status top`)
-	w(`set -g pane-border-format " #{@sf_label} "`)
+	w("# every tile has a solid header bar, coral on the active one")
+	bar := func(marker, colour, on string) string {
+		return "#[fg=" + colour + "]#[bg=" + on + "]#[fill=" + on + "]" + marker
+	}
+	w(`set -g pane-border-format "#{?pane_active,%s,%s}#{@sf_label}"`, bar(" ▸ ", ink, coral), bar("   ", bright, slate))
+	w(`set -g pane-border-lines heavy`)
 	w(`set -g pane-border-style "fg=%s"`, border)
 	w(`set -g pane-active-border-style "fg=%s"`, coral)
+	w("# plain text is faded in the other tiles")
+	w(`set -g window-style "fg=%s"`, faded)
+	w(`set -g window-active-style "fg=terminal"`)
+	w("# an invisible scrollbar keeps text off the line to its left (tmux 3.6);")
+	w("# it never shows in the alternate screen, which a tile's client would use")
+	w(`set -g alternate-screen off`)
+	w(`set -g history-limit 0`)
+	w(`set -gq pane-scrollbars on`)
+	w(`set -gq pane-scrollbars-position left`)
+	w(`set -gq pane-scrollbars-style "bg=default,fg=default,width=1,pad=1"`)
 	w("# a tile whose session ended stays until the next sync")
 	w(`set -g remain-on-exit on`)
 	w(`set-hook -g pane-died "wait-for -S sf-grid"`)
@@ -142,13 +173,13 @@ func RenderConf(gridKey, zoomKey, detachKey string) string {
 	short = append(short, detachKey+" projects")
 	row := func(name string, keys []string) string {
 		return fg(coral, " ✦ "+name) + fg(text, "#{@sf_pos}") +
-			"#[align=right]" + fg(dim, strings.Join(keys, " · ")+" ")
+			"#[align=right]" + fg(text, strings.Join(keys, " · ")+" ")
 	}
 	info := fmt.Sprintf("#{?#{e|<:#{client_width},%d},%s,%s}", infoWidth, row("", short), row("mission control  ", keys))
 	art := func(i int) string {
 		return "#[align=centre]" + fg(artShades[i], artStarfield[i]+"   "+artMission[i])
 	}
-	w(`set -g status-style "bg=#1a1b26,fg=%s"`, text)
+	w(`set -g status-style "bg=%s,fg=%s"`, ink, text)
 	w(`set -g status-interval 5`)
 	w(`set -g status-position top`)
 	w(`set -g status on`)
